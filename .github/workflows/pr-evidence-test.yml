@@ -39,4 +39,5 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           COMPARE: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
-        run: gh api "$COMPARE" --jq '"\(.status), \(.ahead_by) commits, files: \([.files[].filename] | join(", "))"'
+        run: |
+          gh api "$COMPARE" --jq '"\(.status), \(.ahead_by) commits, files: \([.files[].filename] | join(", "))"'
