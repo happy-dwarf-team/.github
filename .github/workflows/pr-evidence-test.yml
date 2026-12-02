@@ -1,0 +1,42 @@
+name: pr-evidence-test
+
+# Tests the script of the reusable pr-evidence workflow before it reaches the
+# organization's repositories.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pr-evidence.yml
+      - .github/workflows/pr-evidence-test.yml
+      - .github/scripts/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pr-evidence.yml
+      - .github/workflows/pr-evidence-test.yml
+      - .github/scripts/**
+
+permissions: {}
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_pr_evidence.py
+
+  # pr-evidence gets only pull-requests: read from its callers. The comparison it
+  # makes for a "Verified build" line must work with that token alone.
+  compare-api:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
+        run: gh api "$COMPARE" --jq '"\(.status), \(.ahead_by) commits, files: \([.files[].filename] | join(", "))"'

@@ -6,6 +6,13 @@ name: pr-evidence
 # pull_request_target, so editing the description runs it again. The check reads
 # the current description from the API. Dependabot's and release-please's pull
 # requests are exempt.
+#
+# Evidence from a game run carries a line "Verified build: <commit>". The check
+# compares that commit with the pull request's head through the API (no
+# checkout) and fails when files other than docs changed since, unless the line
+# says "(changes since: <why they cannot affect the result>)". Without such a
+# line nothing more is checked. .github/scripts/test_pr_evidence.py tests the
+# script below.
 on:
   workflow_call:
 
@@ -25,7 +32,7 @@ jobs:
         run: |
           gh api "$PR_URL" > pr.json
           python3 - pr.json <<'PY'
-          import json, re, sys
+          import json, os, re, sys, urllib.error, urllib.request
 
           GUIDE = "https://github.com/happy-dwarf-team/.github/blob/main/CONTRIBUTING.md#evidence"
           MIN_CHARS = 20
@@ -48,4 +55,75 @@ jobs:
               print(f"::error::The '## Evidence' section is empty ({filled} characters outside comments). Show what the pull request changes: {GUIDE}")
               sys.exit(1)
           print(f"Evidence: {filled} characters.")
+
+          # Evidence from a game run names the commit its build came from: "Verified build: <commit>".
+          # Code changed after that commit was not tested, unless the line says why it cannot matter.
+          plain = re.sub(r"\*\*|`", "", match.group(1))
+          lines = re.findall(r"^[ \t>*+-]*Verified build[ \t]*:[ \t]*(.*)$", plain, flags=re.M | re.I)
+          if not lines:
+              sys.exit(0)
+
+          # Files that cannot change a build: docs, licences, issue forms and pictures.
+          NOT_CODE = re.compile(r"\.(md|png|jpe?g|gif|webp)$|(^|/)docs/|^LICENSE(\.[^/]*)?$|^\.github/ISSUE_TEMPLATE/", re.I)
+          MAX_FILES = 300  # the comparison lists at most this many files
+          FIX = "rerun the game test on the head and update the line, or add '(changes since: <why they cannot affect the result>)' to it"
+          repo, head = pr["base"]["repo"]["full_name"], pr["head"]["sha"]
+          api = os.environ.get("GITHUB_API_URL") or "https://api.github.com"
+          failed = False
+
+          def error(text):
+              global failed
+              failed = True
+              print(f"::error::{text}")
+
+          def compare(sha):
+              headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "pr-evidence"}
+              if os.environ.get("GH_TOKEN"):
+                  headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
+              request = urllib.request.Request(f"{api}/repos/{repo}/compare/{sha}...{head}", headers=headers)
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return json.load(response)
+
+          for line in lines:
+              line = line.strip()
+              found = re.match(r"(?:\[|https://github\.com/[^\s)\]]*/commit/)?([0-9a-f]{7,40})(?![0-9a-z])", line, flags=re.I)
+              if not found:
+                  error(f"'Verified build: {line}' names no commit. Write the SHA (7 to 40 hex characters) of the commit the tested build came from: {GUIDE}")
+                  continue
+              sha = found.group(1).lower()
+              note = re.search(r"\(changes since:(.*)\)", line, flags=re.I)
+              why = note.group(1).strip() if note else ""
+              label = f"Verified build {sha[:12]}"
+              try:
+                  diff = compare(sha)
+              except urllib.error.HTTPError as e:
+                  if e.code in (404, 422):
+                      error(f"{label}: {repo} has no such commit. Name the commit the tested build came from (git rev-parse HEAD where it was built).")
+                  else:
+                      error(f"{label}: comparing it with the head {head[:12]} failed (HTTP {e.code} {e.reason}).")
+                  continue
+              except urllib.error.URLError as e:
+                  error(f"{label}: comparing it with the head {head[:12]} failed ({e.reason}).")
+                  continue
+              if diff["status"] not in ("ahead", "identical"):
+                  error(f"{label} is not on this pull request's branch: the head {head[:12]} does not contain it (a rebase replaces the commits). Rerun the game test on the head and update the line.")
+                  continue
+              files = diff.get("files") or []
+              paths = {f["filename"] for f in files} | {f["previous_filename"] for f in files if f.get("previous_filename")}
+              code = sorted(p for p in paths if not NOT_CODE.search(p))
+              if len(files) >= MAX_FILES:
+                  code.append(f"(the comparison lists only the first {MAX_FILES} files)")
+              if not code:
+                  if diff["status"] == "identical":
+                      print(f"{label} is the head.")
+                  else:
+                      print(f"{label}: {diff['ahead_by']} commits since, which change no code ({len(paths)} files of docs).")
+                  continue
+              listed = ", ".join(code[:20]) + (f" and {len(code) - 20} more" if len(code) > 20 else "")
+              if why:
+                  print(f"::notice::{label}: {len(code)} files other than docs changed since ({listed}). The line says why they cannot affect the result: {why}")
+              else:
+                  error(f"{label}: {len(code)} files other than docs changed since, so the game test did not run on them: {listed}. To pass, {FIX}.")
+
+          sys.exit(1 if failed else 0)
           PY

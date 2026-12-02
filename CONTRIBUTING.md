@@ -51,6 +51,29 @@ is seen:
 Say what produced each piece (build, game version, mods, command). If some
 evidence cannot be made, say what is missing and why.
 
+Evidence from a game run (a verify, a measurement, a playthrough) carries a
+line in the Evidence section with the commit the tested build came from:
+
+```text
+Verified build: 1a2b3c4
+```
+
+The `pr-evidence` check compares that commit with the head of the pull request
+and fails when anything but docs changed since: files other than `*.md`,
+`docs/**`, `LICENSE`, the issue forms and pictures (`.png`, `.jpg`, `.gif`,
+`.webp`). It names those files. Run the game test again on the new head and
+update the line, or, when the changes cannot affect what you tested, say why on
+the same line; the failure then becomes a notice:
+
+```text
+Verified build: 1a2b3c4 (changes since: only the text of a log message)
+```
+
+A merge of `main` brings its changes in too, so they count. A rebase replaces
+the commits: the old commit is then no longer on the branch, and the check
+fails until the line names a build of the new head. An unknown commit fails
+as well. Evidence that is not from a game run needs no such line.
+
 Drag images and videos into the description box, or attach them from the
 command line: `gh pr create --attach ./after.png` (also `gh pr edit` and
 `gh pr comment`), with `![After](./after.png)` in the body where it should
